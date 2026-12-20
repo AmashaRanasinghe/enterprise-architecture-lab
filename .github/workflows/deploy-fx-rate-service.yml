@@ -1,0 +1,60 @@
+
+# CI pipeline for fx-rate-service
+#
+# Pull requests and pushes to main:
+#   install dependencies -> typecheck -> package
+#
+# AWS deployment will be added later when AWS access is available.
+
+name: fx-rate-service
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'fx-rate-service/**'
+      - '.github/workflows/deploy-fx-rate-service.yml'
+  pull_request:
+    paths:
+      - 'fx-rate-service/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fx-rate-service-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-west-1
+  STAGE: prod
+
+defaults:
+  run:
+    working-directory: fx-rate-service
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: fx-rate-service/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Package
+        env:
+          AWS_ACCESS_KEY_ID: dummy
+          AWS_SECRET_ACCESS_KEY: dummy
+        run: npx osls package --stage ${{ env.STAGE }} --region ${{ env.AWS_REGION }}
