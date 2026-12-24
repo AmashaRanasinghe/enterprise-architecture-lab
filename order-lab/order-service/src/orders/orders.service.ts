@@ -1,3 +1,4 @@
+
 import {
   BadRequestException,
   Injectable,
@@ -80,16 +81,6 @@ export class OrdersService implements OnApplicationBootstrap {
       (product.priceUsd * quantity * fx.rate).toFixed(2),
     );
 
-    const [order, dbMs] = await timed(() =>
-      this.db
-        .query(
-          `INSERT INTO orders (id, sku, quantity, currency, unit_price_usd, fx_rate, total, status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING') RETURNING *`,
-          [id, sku, quantity, currency, product.priceUsd, fx.rate, total],
-        )
-        .then((r) => r.rows[0]),
-    );
-
     const event: OrderPlaced = {
       eventId: randomUUID(),
       type: 'OrderPlaced',
@@ -99,14 +90,27 @@ export class OrdersService implements OnApplicationBootstrap {
       quantity,
     };
 
-    const [, publishMs] = await timed(() =>
-      this.kafka.publish([
-        {
-          topic: TOPICS.ordersPlaced,
-          key: id,
-          value: event,
-        },
-      ]),
+    const [order, dbMs] = await timed(() =>
+      this.db.transaction(async (tx) => {
+        const { rows } = await tx.query(
+          `INSERT INTO orders (id, sku, quantity, currency, unit_price_usd, fx_rate, total, status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING') RETURNING *`,
+          [id, sku, quantity, currency, product.priceUsd, fx.rate, total],
+        );
+
+        await tx.query(
+          `INSERT INTO outbox (id, topic, msg_key, payload)
+           VALUES ($1, $2, $3, $4)`,
+          [
+            event.eventId,
+            TOPICS.ordersPlaced,
+            id,
+            JSON.stringify(event),
+          ],
+        );
+
+        return rows[0];
+      }),
     );
 
     return {
@@ -119,7 +123,6 @@ export class OrdersService implements OnApplicationBootstrap {
       timings: {
         fxMs,
         dbMs,
-        publishMs,
         totalMs: Math.round(performance.now() - started),
       },
       next: `GET /orders/${id}`,
