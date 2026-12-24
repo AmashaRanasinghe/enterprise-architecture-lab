@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.serverless/
+.env
+.env.*
+*.tsbuildinfo
+coverage/
+.DS_Store
